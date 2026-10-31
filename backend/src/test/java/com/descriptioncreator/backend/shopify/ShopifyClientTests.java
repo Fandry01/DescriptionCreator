@@ -41,7 +41,7 @@ class ShopifyClientTests {
         server.expect(requestTo("https://example.myshopify.com/admin/api/2026-07/graphql.json"))
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(header("X-Shopify-Access-Token", "test-token"))
-                .andExpect(content().string(containsString("products(first: 50, sortKey: CREATED_AT, reverse: true)")))
+                .andExpect(content().string(containsString("products(first: 100, sortKey: CREATED_AT, reverse: true)")))
                 .andRespond(withSuccess("""
                         {
                           "data": {

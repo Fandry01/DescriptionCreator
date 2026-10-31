@@ -15,7 +15,7 @@ public class ShopifyClient {
 
     static final String PRODUCTS_QUERY = """
             query Products {
-              products(first: 50, sortKey: CREATED_AT, reverse: true) {
+              products(first: 100, sortKey: CREATED_AT, reverse: true) {
                 nodes {
                   id
                   title
