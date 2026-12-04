@@ -240,6 +240,11 @@ function App() {
             batchProductIds={Object.keys(batchItems)}
             selectedIds={selection.map(({ id }) => id)}
             onToggle={toggleProduct}
+            onSelectMore={(items) => setSelection((current) => [
+              ...current,
+              ...items.filter((item) => !current.some(({ id }) => id === item.id)),
+            ].slice(0, BATCH_LIMIT))}
+            onClearSelection={() => setSelection([])}
             onGenerateBatch={() => void generateBatch(selection)}
             error={error}
             filter={productFilter}

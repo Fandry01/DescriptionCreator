@@ -7,6 +7,8 @@ interface ProductListProps {
   batchProductIds: string[]
   selectedIds: string[]
   onToggle: (product: ProductSummary) => void
+  onSelectMore: (products: ProductSummary[]) => void
+  onClearSelection: () => void
   onGenerateBatch: () => void
   filter: 'missing' | 'all'
   products: ProductSummary[]
@@ -40,6 +42,8 @@ export function ProductList({
   batchProductIds,
   selectedIds,
   onToggle,
+  onSelectMore,
+  onClearSelection,
   onGenerateBatch,
   filter,
   products,
@@ -60,9 +64,12 @@ export function ProductList({
         product.handle.toLocaleLowerCase().includes(query),
     )
   }, [products, search])
+  const selectableProducts = filteredProducts.filter((product) =>
+    !selectedIds.includes(product.id) && !batchProductIds.includes(product.id),
+  ).slice(0, Math.max(0, batchLimit - selectedIds.length))
 
   return (
-    <section className="page-section" aria-labelledby="products-heading">
+    <section className="page-section catalogue-page" aria-labelledby="products-heading">
       <div className="page-heading-row">
         <div>
           <p className="eyebrow">Catalogue workspace</p>
@@ -133,12 +140,6 @@ export function ProductList({
 
       {!loading && !error && products.length > 0 && (
         <>
-          <div className="batch-toolbar">
-            <span aria-live="polite">{selectedIds.length} / {batchLimit} selected</span>
-            <button className="button button-primary" disabled={batchRunning || selectedIds.length === 0} onClick={onGenerateBatch} type="button">
-              {batchRunning ? 'Generating drafts…' : 'Generate selected drafts'}
-            </button>
-          </div>
           <label className="search-field">
             <span className="sr-only">Search products</span>
             <svg aria-hidden="true" viewBox="0 0 24 24">
@@ -151,6 +152,24 @@ export function ProductList({
               value={search}
             />
           </label>
+
+          <div className="batch-toolbar catalogue-bulk" role="group" aria-label="Bulk draft actions">
+            <div className="batch-toolbar">
+              <span aria-live="polite">{selectedIds.length} / {batchLimit} selected</span>
+              <button className="button button-secondary" disabled={batchRunning || !selectableProducts.length}
+                onClick={() => onSelectMore(selectableProducts)} type="button">
+                {selectedIds.length ? 'Add' : 'Select'} {selectableProducts.length || batchLimit}
+              </button>
+              {selectedIds.length > 0 && (
+                <button className="button button-quiet" disabled={batchRunning} onClick={onClearSelection} type="button">
+                  Clear selection
+                </button>
+              )}
+            </div>
+            <button className="button button-primary" disabled={batchRunning || selectedIds.length === 0} onClick={onGenerateBatch} type="button">
+              {batchRunning ? 'Submitting batch…' : 'Generate selected drafts'}
+            </button>
+          </div>
 
           {filteredProducts.length === 0 ? (
             <div className="no-results">
@@ -168,9 +187,9 @@ export function ProductList({
               {filteredProducts.map((product) => {
                 const missingDescription = isDescriptionMissing(product.descriptionHtml)
 
-                return <article className="product-row" key={product.id}>
+                return <article className={`product-row${selectedIds.includes(product.id) ? ' product-row-selected' : ''}`} key={product.id}>
                   <div className="product-identity">
-                    <div className="batch-toolbar">
+                    <label className="product-select">
                       <input
                         aria-label={`Select ${product.title}`}
                         checked={selectedIds.includes(product.id)}
@@ -179,9 +198,11 @@ export function ProductList({
                         onChange={() => onToggle(product)}
                         type="checkbox"
                       />
-                      <h2>{product.title}</h2>
-                    </div>
-                    <p>/{product.handle}</p>
+                      <span>
+                        <span className="product-title">{product.title}</span>
+                        <span className="product-handle">/{product.handle}</span>
+                      </span>
+                    </label>
                   </div>
                   <div className="product-meta">
                     <span className="mobile-label">Last updated</span>
