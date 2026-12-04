@@ -52,11 +52,19 @@ public class ProductDescriptionService {
             String handle,
             PublishDescriptionRequest request
     ) {
+        return publishDescription(handle, null, request);
+    }
+
+    PublishDescriptionResponse publishDescription(String handle, String expectedProductId,
+            PublishDescriptionRequest request) {
         if (request == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Publish request is required");
         }
 
         ShopifyProductMetafieldsDto product = fetchProduct(handle);
+        if (expectedProductId != null && !expectedProductId.equals(product.id())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "The Shopify product changed");
+        }
         if (!Objects.equals(
                 product.descriptionHtml(),
                 request.expectedExistingDescriptionHtml()

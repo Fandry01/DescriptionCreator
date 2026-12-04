@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { publishBatchDraft, regenerateBatchDraft, saveBatchDraft, type BatchItem } from '../api/batchApi'
 import {
   ApiError,
   generateProductDescription,
@@ -18,9 +19,7 @@ import { VersionHistory } from './VersionHistory'
 
 interface ProductEditorProps {
   product: ProductSummary
-  initialDraft?: ProductDescriptionDraft
-  initialDescription?: string
-  onDraftChange: (draft: ProductDescriptionDraft, description: string) => void
+  batchDraft: BatchItem | null
   onBack: () => void
   onPublished: (handle: string, publishedDescriptionHtml: string) => void
   onGenerated: () => void
@@ -39,15 +38,16 @@ function countWords(value: string): number {
 
 export function ProductEditor({
   product,
-  initialDraft,
-  initialDescription,
-  onDraftChange,
+  batchDraft,
   onBack,
   onPublished,
   onGenerated,
 }: ProductEditorProps) {
-  const [draft, setDraft] = useState<ProductDescriptionDraft | null>(initialDraft ?? null)
-  const [description, setDescription] = useState(initialDescription ?? '')
+  const [draft, setDraft] = useState<ProductDescriptionDraft | null>(batchDraft?.draft ?? null)
+  const [description, setDescription] = useState(batchDraft?.description ?? '')
+  const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'failed'>('saved')
+  const saveQueue = useRef(Promise.resolve())
+  const saveRevision = useRef(0)
   const [generating, setGenerating] = useState(false)
   const [generationError, setGenerationError] = useState<string | null>(null)
   const [publishing, setPublishing] = useState(false)
@@ -56,7 +56,7 @@ export function ProductEditor({
   const [published, setPublished] =
     useState<PublishDescriptionResponse | null>(null)
   const [currentDescriptionHtml, setCurrentDescriptionHtml] =
-    useState<string | null>(initialDraft ? initialDraft.existingDescriptionHtml : product.descriptionHtml)
+    useState<string | null>(batchDraft?.draft ? batchDraft.draft.existingDescriptionHtml : product.descriptionHtml)
   const [currentDescriptionKnown, setCurrentDescriptionKnown] = useState(true)
   const [history, setHistory] = useState<DescriptionVersion[]>([])
   const [historyLoading, setHistoryLoading] = useState(true)
@@ -84,11 +84,14 @@ export function ProductEditor({
 
   const loadDraft = useCallback(async (signal?: AbortSignal) => {
     try {
-      const generatedDraft = await generateProductDescription(product.handle, signal)
+      await saveQueue.current
+      const generatedDraft = batchDraft
+        ? await regenerateBatchDraft(batchDraft.id)
+        : await generateProductDescription(product.handle, signal)
       if (signal?.aborted) return
       setDraft(generatedDraft)
       setDescription(generatedDraft.generatedDescription)
-      onDraftChange(generatedDraft, generatedDraft.generatedDescription)
+      setSaveStatus('saved')
       setCurrentDescriptionHtml(generatedDraft.existingDescriptionHtml)
       setCurrentDescriptionKnown(true)
       setPublished(null)
@@ -102,7 +105,22 @@ export function ProductEditor({
     } finally {
       if (!signal?.aborted) setGenerating(false)
     }
-  }, [onDraftChange, onGenerated, product.handle])
+  }, [batchDraft, onGenerated, product.handle])
+
+  function persistEdits(value: string) {
+    if (!batchDraft) return
+    const revision = ++saveRevision.current
+    setSaveStatus('saving')
+    saveQueue.current = saveQueue.current.then(async () => {
+      if (revision !== saveRevision.current) return
+      try {
+        await saveBatchDraft(batchDraft.id, value)
+        if (revision === saveRevision.current) setSaveStatus('saved')
+      } catch {
+        if (revision === saveRevision.current) setSaveStatus('failed')
+      }
+    })
+  }
 
   function generateDraft() {
     setGenerating(true)
@@ -150,7 +168,7 @@ export function ProductEditor({
     setRestoreSuccess(null)
 
     try {
-      const result = await publishProductDescription(draft.handle, {
+      const result = batchDraft ? await publishBatchDraft(batchDraft.id, description) : await publishProductDescription(draft.handle, {
         description,
         expectedExistingDescriptionHtml: draft.existingDescriptionHtml,
       })
@@ -291,9 +309,10 @@ export function ProductEditor({
                 <span className="sr-only">New product description</span>
                 <textarea
                   aria-describedby="description-count"
+                  disabled={publishing || generating || Boolean(batchDraft && published)}
                   onChange={(event) => {
                     setDescription(event.target.value)
-                    if (draft) onDraftChange(draft, event.target.value)
+                    persistEdits(event.target.value)
                   }}
                   rows={12}
                   value={description}
@@ -319,6 +338,15 @@ export function ProductEditor({
               )}
             </section>
           </div>
+
+          {batchDraft && !published && (
+            <p role="status">
+              {saveStatus === 'saving' ? 'Saving draft…' : saveStatus === 'saved' ? 'Draft saved' : 'Draft could not be saved.'}
+              {saveStatus === 'failed' && (
+                <button className="button button-secondary" onClick={() => persistEdits(description)} type="button">Retry save</button>
+              )}
+            </p>
+          )}
 
           {published && (
             <div className="success-banner" role="status">
@@ -357,7 +385,8 @@ export function ProductEditor({
             </button>
             <button
               className="button button-primary"
-              disabled={!description.trim() || publishing || conflict || !currentDescriptionKnown}
+              disabled={!description.trim() || publishing || generating || conflict || !currentDescriptionKnown
+                || Boolean(batchDraft && (saveStatus !== 'saved' || published))}
               onClick={handlePublish}
               type="button"
             >

@@ -1,23 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
-import { generateProductDescription, getProducts } from './api/descriptionApi'
+import { getProducts } from './api/descriptionApi'
+import { enqueueBatch, getBatchDrafts, type BatchItem } from './api/batchApi'
 import { ApiError } from './api/descriptionApi'
 import { getCurrentUser, getUsage, logout } from './api/authApi'
 import { LoginPage } from './components/LoginPage'
 import { ProductEditor } from './components/ProductEditor'
 import { ProductList } from './components/ProductList'
-import type { ProductDescriptionDraft, ProductSummary } from './types/product'
+import type { ProductSummary } from './types/product'
 import type { AuthUser, UsageStatus } from './types/auth'
 import './App.css'
 
 const BATCH_LIMIT = 10
-
-type BatchItem = {
-  product: ProductSummary
-  status: 'queued' | 'generating' | 'ready' | 'failed'
-  draft?: ProductDescriptionDraft
-  description?: string
-  error?: string
-}
 
 function App() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null)
@@ -32,6 +25,8 @@ function App() {
   const [selection, setSelection] = useState<ProductSummary[]>([])
   const [batchItems, setBatchItems] = useState<Record<string, BatchItem>>({})
   const [batchRunning, setBatchRunning] = useState(false)
+  const [batchError, setBatchError] = useState<string | null>(null)
+  const [openedDraft, setOpenedDraft] = useState<BatchItem | null>(null)
 
   function toggleProduct(product: ProductSummary) {
     setSelection((current) => current.some(({ id }) => id === product.id)
@@ -42,34 +37,13 @@ function App() {
   async function generateBatch(batch: ProductSummary[]) {
     if (batchRunning || batch.length === 0 || batch.length > BATCH_LIMIT) return
     setBatchRunning(true)
-    setSelection((current) => current.filter(({ id }) => !batch.some((product) => product.id === id)))
-
-    function update(item: BatchItem) {
-      setBatchItems((current) => ({ ...current, [item.product.id]: item }))
-    }
-
-    setBatchItems((current) => ({
-      ...current,
-      ...Object.fromEntries(batch.map((product) => [product.id, { product, status: 'queued' as const }])),
-    }))
+    setBatchError(null)
     try {
-      for (const product of batch) {
-        update({ product, status: 'generating' })
-        try {
-          const draft = await generateProductDescription(product.handle)
-          update({ product, status: 'ready', draft, description: draft.generatedDescription })
-        } catch (failure) {
-          update({
-            product,
-            status: 'failed',
-            error: failure instanceof ApiError && failure.status === 429
-              ? 'Monthly generation limit reached.'
-              : 'Generation failed.',
-          })
-        }
-      }
+      await enqueueBatch(batch)
+      setSelection([])
+    } catch {
+      setBatchError('The batch could not be submitted. Please try again.')
     } finally {
-      await refreshUsage()
       setBatchRunning(false)
     }
   }
@@ -77,6 +51,35 @@ function App() {
   const refreshUsage = useCallback(async () => {
     try { setUsage(await getUsage()) } catch { setUsage(null) }
   }, [])
+
+  useEffect(() => {
+    if (!authUser) return
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
+    let hadQueuedDrafts = false
+    async function poll() {
+      try {
+        const items = await getBatchDrafts()
+        if (!active) return
+        setBatchItems(Object.fromEntries(items.map((item) => [item.product.id, item])))
+        const hasQueuedDrafts = items.some((item) => item.status === 'queued')
+        if (hasQueuedDrafts || hadQueuedDrafts) void refreshUsage()
+        hadQueuedDrafts = hasQueuedDrafts
+      } catch {
+        // A temporary connection failure is retried by the next poll.
+      } finally {
+        if (active) timer = setTimeout(() => void poll(), 2000)
+      }
+    }
+    void poll()
+    return () => { active = false; clearTimeout(timer) }
+  }, [authUser, refreshUsage])
+
+  function openProduct(product: ProductSummary) {
+    const item = batchItems[product.id]
+    setOpenedDraft(item?.status === 'ready' ? item : null)
+    setSelectedProduct(product)
+  }
 
   useEffect(() => {
     getCurrentUser()
@@ -144,6 +147,7 @@ function App() {
       setSelectedProduct(null)
       setSelection([])
       setBatchItems({})
+      setOpenedDraft(null)
     }
   }
 
@@ -200,14 +204,7 @@ function App() {
         {selectedProduct ? (
           <ProductEditor
             key={selectedProduct.id}
-            initialDraft={batchItems[selectedProduct.id]?.draft}
-            initialDescription={batchItems[selectedProduct.id]?.description}
-            onDraftChange={(draft, description) => {
-              const product = selectedProduct
-              setBatchItems((current) => current[product.id]?.status === 'ready'
-                ? { ...current, [product.id]: { product, status: 'ready', draft, description } }
-                : current)
-            }}
+            batchDraft={openedDraft}
             onGenerated={() => void refreshUsage()}
             onBack={() => setSelectedProduct(null)}
             onPublished={handlePublished}
@@ -215,6 +212,7 @@ function App() {
           />
         ) : (
           <>
+          {batchError && <p role="alert">{batchError}</p>}
           {Object.keys(batchItems).length > 0 && (
             <section className="batch-review" aria-label="Batch drafts">
               <h2>Batch drafts</h2>
@@ -223,10 +221,10 @@ function App() {
                   <li key={product.id}>
                     <strong>{product.title}</strong>
                     <span role="status">{error ?? {
-                      queued: 'Queued', generating: 'Generating…', ready: 'Ready to review', failed: 'Failed',
+                      queued: 'Waiting or generating…', ready: 'Ready to review', failed: 'Failed',
                     }[status]}</span>
                     {status === 'ready' && (
-                      <button className="button button-secondary" disabled={batchRunning} onClick={() => setSelectedProduct(product)} type="button">Review draft</button>
+                      <button className="button button-secondary" onClick={() => openProduct(product)} type="button">Review draft</button>
                     )}
                     {status === 'failed' && (
                       <button className="button button-secondary" disabled={batchRunning} onClick={() => void generateBatch([product])} type="button">Retry</button>
@@ -248,7 +246,7 @@ function App() {
             loading={loading}
             onFilterChange={handleProductFilterChange}
             onRetry={loadProducts}
-            onSelect={setSelectedProduct}
+            onSelect={openProduct}
             products={products}
           />
           </>
