@@ -18,6 +18,7 @@ class BatchDraft {
     String draftJson;
     @Column(columnDefinition = "text")
     String description;
+    Boolean approved;
     String status;
     String error;
 }

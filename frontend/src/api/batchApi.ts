@@ -8,6 +8,7 @@ export type BatchItem = {
   draft: ProductDescriptionDraft | null
   description: string | null
   error: string | null
+  approved: boolean
 }
 
 const root = '/api/description-batches'
@@ -32,8 +33,16 @@ export function saveBatchDraft(id: number, description: string) {
   })
 }
 
-export function publishBatchDraft(id: number, description: string) {
-  return requestJson<PublishDescriptionResponse>(`${root}/${id}/publish`, {
+export function publishBatchDraft(id: number, description: string, requireApproval = false) {
+  return requestJson<PublishDescriptionResponse>(`${root}/${id}/${requireApproval ? 'publish-approved' : 'publish'}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ description }),
+  })
+}
+
+export function approveBatchDraft(id: number, description: string) {
+  return requestJson<BatchItem>(`${root}/${id}/approve`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ description }),

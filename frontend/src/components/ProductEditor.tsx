@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { publishBatchDraft, regenerateBatchDraft, saveBatchDraft, type BatchItem } from '../api/batchApi'
+import { approveBatchDraft, publishBatchDraft, regenerateBatchDraft, saveBatchDraft, type BatchItem } from '../api/batchApi'
 import {
   ApiError,
   generateProductDescription,
@@ -46,6 +46,8 @@ export function ProductEditor({
   const [draft, setDraft] = useState<ProductDescriptionDraft | null>(batchDraft?.draft ?? null)
   const [description, setDescription] = useState(batchDraft?.description ?? '')
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'failed'>('saved')
+  const [approved, setApproved] = useState(batchDraft?.approved ?? false)
+  const [approving, setApproving] = useState(false)
   const saveQueue = useRef(Promise.resolve())
   const saveRevision = useRef(0)
   const [generating, setGenerating] = useState(false)
@@ -92,6 +94,7 @@ export function ProductEditor({
       setDraft(generatedDraft)
       setDescription(generatedDraft.generatedDescription)
       setSaveStatus('saved')
+      setApproved(false)
       setCurrentDescriptionHtml(generatedDraft.existingDescriptionHtml)
       setCurrentDescriptionKnown(true)
       setPublished(null)
@@ -109,6 +112,7 @@ export function ProductEditor({
 
   function persistEdits(value: string) {
     if (!batchDraft) return
+    setApproved(false)
     const revision = ++saveRevision.current
     setSaveStatus('saving')
     saveQueue.current = saveQueue.current.then(async () => {
@@ -120,6 +124,20 @@ export function ProductEditor({
         if (revision === saveRevision.current) setSaveStatus('failed')
       }
     })
+  }
+
+  async function approveDraft() {
+    if (!batchDraft || saveStatus !== 'saved' || !description.trim()) return
+    setApproving(true)
+    setPublishError(null)
+    try {
+      await approveBatchDraft(batchDraft.id, description)
+      setApproved(true)
+    } catch {
+      setPublishError('Approval failed. Reopen the draft to check its latest saved text.')
+    } finally {
+      setApproving(false)
+    }
   }
 
   function generateDraft() {
@@ -309,7 +327,7 @@ export function ProductEditor({
                 <span className="sr-only">New product description</span>
                 <textarea
                   aria-describedby="description-count"
-                  disabled={publishing || generating || Boolean(batchDraft && published)}
+                  disabled={publishing || generating || approving || Boolean(batchDraft && published)}
                   onChange={(event) => {
                     setDescription(event.target.value)
                     persistEdits(event.target.value)
@@ -380,12 +398,18 @@ export function ProductEditor({
           )}
 
           {draft && <div className="editor-actions">
+            {batchDraft && !published && (
+              <button className="button button-secondary" type="button" onClick={() => void approveDraft()}
+                disabled={approved || approving || publishing || generating || saveStatus !== 'saved' || !description.trim()}>
+                {approved ? 'Approved' : approving ? 'Approving…' : 'Approve draft'}
+              </button>
+            )}
             <button className="button button-quiet" onClick={onBack} type="button">
               Back without publishing
             </button>
             <button
               className="button button-primary"
-              disabled={!description.trim() || publishing || generating || conflict || !currentDescriptionKnown
+              disabled={!description.trim() || publishing || generating || approving || conflict || !currentDescriptionKnown
                 || Boolean(batchDraft && (saveStatus !== 'saved' || published))}
               onClick={handlePublish}
               type="button"

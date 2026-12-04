@@ -87,17 +87,48 @@ public class BatchDraftController {
         if (edit.description() == null || edit.description().length() > 20000) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid description");
         }
+        if (!java.util.Objects.equals(row.description, edit.description())) row.approved = false;
         row.description = edit.description();
         return item(row);
+    }
+
+    @PostMapping("/{id}/approve")
+    @Transactional
+    public Item approve(Authentication user, @PathVariable Long id, @RequestBody Edit edit) {
+        BatchDraft row = readyDraft(user, id);
+        requireMatchingDescription(row, edit);
+        if (row.description.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Description is required");
+        }
+        row.approved = true;
+        return item(row);
+    }
+
+    @PostMapping("/{id}/publish-approved")
+    @Transactional
+    public PublishDescriptionResponse publishApproved(Authentication user, @PathVariable Long id,
+            @RequestBody Edit approved) {
+        BatchDraft row = readyDraft(user, id);
+        if (!Boolean.TRUE.equals(row.approved)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Draft approval has changed");
+        }
+        return publish(row, approved);
     }
 
     @PostMapping("/{id}/publish")
     @Transactional
     public PublishDescriptionResponse publish(Authentication user, @PathVariable Long id, @RequestBody Edit approved) {
-        BatchDraft row = readyDraft(user, id);
+        return publish(readyDraft(user, id), approved);
+    }
+
+    private void requireMatchingDescription(BatchDraft row, Edit approved) {
         if (!java.util.Objects.equals(row.description, approved.description())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "The saved draft has changed");
         }
+    }
+
+    private PublishDescriptionResponse publish(BatchDraft row, Edit approved) {
+        requireMatchingDescription(row, approved);
         var draft = readDraft(row);
         var response = descriptions.publishDescription(draft.handle(), draft.productId(),
                 new PublishDescriptionRequest(row.description, draft.existingDescriptionHtml()));
@@ -116,6 +147,7 @@ public class BatchDraftController {
         }
         row.draftJson = json.writeValueAsString(draft);
         row.description = draft.generatedDescription();
+        row.approved = false;
         usage.recordGeneration(row.owner, draft.productId(), draft.handle());
         return draft;
     }
@@ -131,11 +163,11 @@ public class BatchDraftController {
 
     private Item item(BatchDraft row) {
         return new Item(row.id, json.readValue(row.productJson, Product.class),
-                row.status, readDraft(row), row.description, row.error);
+                row.status, readDraft(row), row.description, row.error, Boolean.TRUE.equals(row.approved));
     }
 
     public record Product(String id, String title, String handle, String descriptionHtml, String createdAt, String updatedAt) {}
     public record Edit(String description) {}
     public record Item(Long id, Product product, String status, ProductDescriptionDraftResponse draft,
-                       String description, String error) {}
+                       String description, String error, boolean approved) {}
 }

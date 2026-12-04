@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { getProducts } from './api/descriptionApi'
-import { enqueueBatch, getBatchDrafts, type BatchItem } from './api/batchApi'
+import { enqueueBatch, getBatchDrafts, publishBatchDraft, type BatchItem } from './api/batchApi'
 import { ApiError } from './api/descriptionApi'
 import { getCurrentUser, getUsage, logout } from './api/authApi'
 import { LoginPage } from './components/LoginPage'
@@ -27,6 +27,41 @@ function App() {
   const [batchRunning, setBatchRunning] = useState(false)
   const [batchError, setBatchError] = useState<string | null>(null)
   const [openedDraft, setOpenedDraft] = useState<BatchItem | null>(null)
+  const [publishIds, setPublishIds] = useState<number[]>([])
+  const [bulkPublishing, setBulkPublishing] = useState(false)
+  const [publishResults, setPublishResults] = useState<{ id: number; title: string; message: string }[]>([])
+  const publishSelection = Object.values(batchItems).filter((item) =>
+    publishIds.includes(item.id) && item.status === 'ready' && item.description?.trim(),
+  )
+
+  async function publishSelected(requireApproval: boolean) {
+    if (bulkPublishing || !publishSelection.length || publishSelection.length > BATCH_LIMIT) return
+    if (requireApproval && !publishSelection.every((item) => item.approved)) return
+    if (!window.confirm(requireApproval
+      ? `Publish ${publishSelection.length} approved descriptions to Shopify?`
+      : `Approve the current saved text and publish ${publishSelection.length} descriptions to Shopify as-is?`)) return
+
+    setBulkPublishing(true)
+    setPublishResults([])
+    try {
+      for (const item of publishSelection) {
+        let message: string
+        try {
+          const result = await publishBatchDraft(item.id, item.description ?? '', requireApproval)
+          handlePublished(result.handle, result.publishedDescriptionHtml)
+          setPublishIds((current) => current.filter((id) => id !== item.id))
+          message = 'Published'
+        } catch (failure) {
+          message = failure instanceof ApiError && failure.status === 409
+            ? 'Conflict. Open the draft and check the saved text, approval and Shopify description.'
+            : 'Could not publish. Check the draft and try again.'
+        }
+        setPublishResults((current) => [...current, { id: item.id, title: item.product.title, message }])
+      }
+    } finally {
+      setBulkPublishing(false)
+    }
+  }
 
   function toggleProduct(product: ProductSummary) {
     setSelection((current) => current.some(({ id }) => id === product.id)
@@ -148,6 +183,8 @@ function App() {
       setSelection([])
       setBatchItems({})
       setOpenedDraft(null)
+      setPublishIds([])
+      setPublishResults([])
     }
   }
 
@@ -165,7 +202,7 @@ function App() {
   }
 
   function handleProductFilterChange(filter: 'missing' | 'all') {
-    if (filter === productFilter) return
+    if (filter === productFilter || bulkPublishing) return
     setProductFilter(filter)
     setSelection([])
     setLoading(true)
@@ -196,7 +233,7 @@ function App() {
         <div className="header-account">
           {usage && <span className="usage-indicator">{usage.used} / {usage.limit} generations</span>}
           <span className="account-name">{authUser.displayName || authUser.email}</span>
-          <button className="button button-quiet" disabled={batchRunning} onClick={() => void handleLogout()} type="button">Logout</button>
+          <button className="button button-quiet" disabled={batchRunning || bulkPublishing} onClick={() => void handleLogout()} type="button">Logout</button>
         </div>
       </header>
 
@@ -213,18 +250,42 @@ function App() {
         ) : (
           <>
           {batchError && <p role="alert">{batchError}</p>}
+          {(bulkPublishing || publishResults.length > 0) && (
+            <section className="batch-review" aria-label="Publication results" aria-live="polite">
+              <h2>{bulkPublishing ? 'Publishing drafts…' : 'Publication results'}</h2>
+              <ul>{publishResults.map(({ id, title, message }) => <li key={id}><strong>{title}</strong> {message}</li>)}</ul>
+            </section>
+          )}
           {Object.keys(batchItems).length > 0 && (
             <section className="batch-review" aria-label="Batch drafts">
               <h2>Batch drafts</h2>
+              <div className="batch-toolbar">
+                <span>{publishSelection.length} / {BATCH_LIMIT} selected</span>
+                <button className="button button-primary" type="button"
+                  disabled={bulkPublishing || !publishSelection.length || !publishSelection.every((item) => item.approved)}
+                  onClick={() => void publishSelected(true)}>Publish approved drafts</button>
+                <button className="button button-secondary" type="button"
+                  disabled={bulkPublishing || !publishSelection.length}
+                  onClick={() => void publishSelected(false)}>Approve and publish as-is</button>
+              </div>
               <ul>
-                {Object.values(batchItems).map(({ product, status, error }) => (
+                {Object.values(batchItems).map(({ id, product, status, error, approved, description }) => (
                   <li key={product.id}>
+                    {status === 'ready' && (
+                      <input type="checkbox" aria-label={`Select draft for ${product.title}`}
+                        checked={publishIds.includes(id)}
+                        disabled={bulkPublishing || !description?.trim() || (publishSelection.length >= BATCH_LIMIT && !publishIds.includes(id))}
+                        onChange={(event) => {
+                          const checked = event.target.checked
+                          setPublishIds((current) => checked ? [...current, id] : current.filter((selected) => selected !== id))
+                        }} />
+                    )}
                     <strong>{product.title}</strong>
                     <span role="status">{error ?? {
-                      queued: 'Waiting or generating…', ready: 'Ready to review', failed: 'Failed',
+                      queued: 'Waiting or generating…', ready: approved ? 'Approved' : 'Ready to review', failed: 'Failed',
                     }[status]}</span>
                     {status === 'ready' && (
-                      <button className="button button-secondary" onClick={() => openProduct(product)} type="button">Review draft</button>
+                      <button className="button button-secondary" disabled={bulkPublishing} onClick={() => openProduct(product)} type="button">Review draft</button>
                     )}
                     {status === 'failed' && (
                       <button className="button button-secondary" disabled={batchRunning} onClick={() => void generateBatch([product])} type="button">Retry</button>
@@ -236,7 +297,7 @@ function App() {
           )}
           <ProductList
             batchLimit={BATCH_LIMIT}
-            batchRunning={batchRunning}
+            batchRunning={batchRunning || bulkPublishing}
             batchProductIds={Object.keys(batchItems)}
             selectedIds={selection.map(({ id }) => id)}
             onToggle={toggleProduct}

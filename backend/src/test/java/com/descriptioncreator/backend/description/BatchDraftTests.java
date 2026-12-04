@@ -51,9 +51,25 @@ class BatchDraftTests {
         assertThat(descriptions.generations).isEqualTo(1);
         assertThat(descriptions.published).isNull();
 
-        reopened.publish(owner, ready.id(), edit);
+        assertThat(reopened.approve(owner, ready.id(), edit).approved()).isTrue();
+        assertThat(reopened.save(owner, ready.id(), edit).approved()).isTrue();
+        var changed = new BatchDraftController.Edit("Updated after approval");
+        assertThat(reopened.save(owner, ready.id(), changed).approved()).isFalse();
+        assertThatThrownBy(() -> reopened.publishApproved(owner, ready.id(), changed))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThat(descriptions.published).isNull();
+        reopened.save(owner, ready.id(), edit);
+        reopened.approve(owner, ready.id(), edit);
+        reopened.publishApproved(owner, ready.id(), edit);
         assertThat(descriptions.published).isEqualTo(new PublishDescriptionRequest("Approved edit", null));
         assertThat(api.list(owner)).isEmpty();
+
+        api.enqueue(owner, List.of(product));
+        reopened.processNext();
+        var unreviewed = reopened.list(owner).getFirst();
+        assertThat(unreviewed.approved()).isFalse();
+        reopened.publish(owner, unreviewed.id(), new BatchDraftController.Edit("Draft"));
+        assertThat(descriptions.published).isEqualTo(new PublishDescriptionRequest("Draft", null));
     }
 
     private static class TestDescriptions extends ProductDescriptionService {
