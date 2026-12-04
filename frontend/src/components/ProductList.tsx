@@ -2,6 +2,12 @@ import { useMemo, useState } from 'react'
 import type { ProductSummary } from '../types/product'
 
 interface ProductListProps {
+  batchLimit: number
+  batchRunning: boolean
+  batchProductIds: string[]
+  selectedIds: string[]
+  onToggle: (product: ProductSummary) => void
+  onGenerateBatch: () => void
   filter: 'missing' | 'all'
   products: ProductSummary[]
   loading: boolean
@@ -29,6 +35,12 @@ function formatDate(value: string): string {
 }
 
 export function ProductList({
+  batchLimit,
+  batchRunning,
+  batchProductIds,
+  selectedIds,
+  onToggle,
+  onGenerateBatch,
   filter,
   products,
   loading,
@@ -121,6 +133,12 @@ export function ProductList({
 
       {!loading && !error && products.length > 0 && (
         <>
+          <div className="batch-toolbar">
+            <span aria-live="polite">{selectedIds.length} / {batchLimit} selected</span>
+            <button className="button button-primary" disabled={batchRunning || selectedIds.length === 0} onClick={onGenerateBatch} type="button">
+              {batchRunning ? 'Generating drafts…' : 'Generate selected drafts'}
+            </button>
+          </div>
           <label className="search-field">
             <span className="sr-only">Search products</span>
             <svg aria-hidden="true" viewBox="0 0 24 24">
@@ -152,7 +170,17 @@ export function ProductList({
 
                 return <article className="product-row" key={product.id}>
                   <div className="product-identity">
-                    <h2>{product.title}</h2>
+                    <div className="batch-toolbar">
+                      <input
+                        aria-label={`Select ${product.title}`}
+                        checked={selectedIds.includes(product.id)}
+                        disabled={batchRunning || batchProductIds.includes(product.id)
+                          || (selectedIds.length >= batchLimit && !selectedIds.includes(product.id))}
+                        onChange={() => onToggle(product)}
+                        type="checkbox"
+                      />
+                      <h2>{product.title}</h2>
+                    </div>
                     <p>/{product.handle}</p>
                   </div>
                   <div className="product-meta">
@@ -169,6 +197,7 @@ export function ProductList({
                   </div>
                   <button
                     className="button button-secondary row-action"
+                    disabled={batchRunning}
                     onClick={() => onSelect(product)}
                     type="button"
                   >

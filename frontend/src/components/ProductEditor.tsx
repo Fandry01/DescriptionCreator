@@ -18,6 +18,9 @@ import { VersionHistory } from './VersionHistory'
 
 interface ProductEditorProps {
   product: ProductSummary
+  initialDraft?: ProductDescriptionDraft
+  initialDescription?: string
+  onDraftChange: (draft: ProductDescriptionDraft, description: string) => void
   onBack: () => void
   onPublished: (handle: string, publishedDescriptionHtml: string) => void
   onGenerated: () => void
@@ -36,12 +39,15 @@ function countWords(value: string): number {
 
 export function ProductEditor({
   product,
+  initialDraft,
+  initialDescription,
+  onDraftChange,
   onBack,
   onPublished,
   onGenerated,
 }: ProductEditorProps) {
-  const [draft, setDraft] = useState<ProductDescriptionDraft | null>(null)
-  const [description, setDescription] = useState('')
+  const [draft, setDraft] = useState<ProductDescriptionDraft | null>(initialDraft ?? null)
+  const [description, setDescription] = useState(initialDescription ?? '')
   const [generating, setGenerating] = useState(false)
   const [generationError, setGenerationError] = useState<string | null>(null)
   const [publishing, setPublishing] = useState(false)
@@ -50,7 +56,7 @@ export function ProductEditor({
   const [published, setPublished] =
     useState<PublishDescriptionResponse | null>(null)
   const [currentDescriptionHtml, setCurrentDescriptionHtml] =
-    useState<string | null>(product.descriptionHtml)
+    useState<string | null>(initialDraft ? initialDraft.existingDescriptionHtml : product.descriptionHtml)
   const [currentDescriptionKnown, setCurrentDescriptionKnown] = useState(true)
   const [history, setHistory] = useState<DescriptionVersion[]>([])
   const [historyLoading, setHistoryLoading] = useState(true)
@@ -82,6 +88,7 @@ export function ProductEditor({
       if (signal?.aborted) return
       setDraft(generatedDraft)
       setDescription(generatedDraft.generatedDescription)
+      onDraftChange(generatedDraft, generatedDraft.generatedDescription)
       setCurrentDescriptionHtml(generatedDraft.existingDescriptionHtml)
       setCurrentDescriptionKnown(true)
       setPublished(null)
@@ -95,7 +102,7 @@ export function ProductEditor({
     } finally {
       if (!signal?.aborted) setGenerating(false)
     }
-  }, [onGenerated, product.handle])
+  }, [onDraftChange, onGenerated, product.handle])
 
   function generateDraft() {
     setGenerating(true)
@@ -145,7 +152,7 @@ export function ProductEditor({
     try {
       const result = await publishProductDescription(draft.handle, {
         description,
-        expectedExistingDescriptionHtml: currentDescriptionHtml,
+        expectedExistingDescriptionHtml: draft.existingDescriptionHtml,
       })
       setPublished(result)
       setCurrentDescriptionHtml(result.publishedDescriptionHtml)
@@ -284,7 +291,10 @@ export function ProductEditor({
                 <span className="sr-only">New product description</span>
                 <textarea
                   aria-describedby="description-count"
-                  onChange={(event) => setDescription(event.target.value)}
+                  onChange={(event) => {
+                    setDescription(event.target.value)
+                    if (draft) onDraftChange(draft, event.target.value)
+                  }}
                   rows={12}
                   value={description}
                 />

@@ -190,6 +190,31 @@ h1 {
   font-size: 0.8rem;
 }
 
+.batch-toolbar,
+.batch-review li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.batch-toolbar input {
+  accent-color: var(--burgundy);
+}
+
+.batch-review {
+  margin-bottom: 2rem;
+}
+
+.batch-review ul {
+  padding: 0;
+  list-style: none;
+}
+
+.batch-review li {
+  padding: 0.5rem 0;
+}
+
 .product-filter {
   width: fit-content;
   display: flex;
