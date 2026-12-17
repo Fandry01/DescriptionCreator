@@ -11,6 +11,8 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.json.JsonMapper;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @RestController
 @EnableScheduling
@@ -20,6 +22,8 @@ public class BatchDraftController {
     private final ProductDescriptionService descriptions;
     private final UsageService usage;
     private final JsonMapper json = JsonMapper.builder().build();
+    private static final Logger log =
+        LoggerFactory.getLogger(BatchDraftController.class);
 
     BatchDraftController(BatchDraftRepository drafts, ProductDescriptionService descriptions, UsageService usage) {
         this.drafts = drafts;
@@ -69,6 +73,8 @@ public class BatchDraftController {
                 throw new IllegalStateException("Product identity changed");
             }
         } catch (RuntimeException failure) {
+            log.error("Batch generation failed: id={}, handle={}",
+        row.id, row.handle, failure);
             row.status = "failed";
             row.error = failure instanceof ResponseStatusException response && response.getStatusCode().value() == 429
                     ? "Monthly generation limit reached." : "Generation failed.";
